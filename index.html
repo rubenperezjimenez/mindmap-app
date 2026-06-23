@@ -33,7 +33,7 @@
       }
     }
     html, body { height: 100%; font-family: var(--font-sans); background: var(--bg-secondary); color: var(--text-primary); }
-    #app { display: flex; height: 100vh; gap: 0; }
+    #app { display: flex; height: 100vh; }
 
     /* Sidebar */
     #sidebar { width: 200px; min-width: 200px; border-right: 0.5px solid var(--border); display: flex; flex-direction: column; background: var(--bg-secondary); }
@@ -47,6 +47,10 @@
     .diagram-item:hover .del-btn { opacity: 1; }
     .del-btn:hover { color: #E24B4A; background: rgba(226,75,74,0.08); }
     .no-diagrams { padding: 14px 10px; font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
+    #sidebar-footer { padding: 10px 8px; border-top: 0.5px solid var(--border); display: flex; gap: 6px; }
+    #sidebar-footer button { flex: 1; font-size: 11px; padding: 6px 0; border-radius: var(--radius-md); border: 0.5px solid var(--border-md); background: var(--bg-primary); color: var(--text-primary); cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px; font-family: var(--font-sans); }
+    #sidebar-footer button:hover { background: var(--bg-hover); }
+    #sidebar-footer button:active { transform: scale(0.97); }
 
     /* Editor */
     #editor-panel { width: 260px; min-width: 260px; display: flex; flex-direction: column; border-right: 0.5px solid var(--border); background: var(--bg-primary); }
@@ -66,6 +70,12 @@
     #empty-state { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 10px; color: var(--text-secondary); font-size: 13px; }
     #empty-state i { font-size: 36px; opacity: 0.25; }
     #error-msg { display: none; padding: 16px; color: #E24B4A; font-size: 12px; font-family: var(--font-mono); white-space: pre-wrap; }
+
+    /* Toast */
+    #toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(20px); background: var(--text-primary); color: var(--bg-primary); font-size: 13px; padding: 8px 18px; border-radius: var(--radius-md); opacity: 0; transition: opacity 0.2s, transform 0.2s; pointer-events: none; z-index: 999; }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    #import-input { display: none; }
   </style>
 </head>
 <body>
@@ -74,6 +84,10 @@
     <div id="sidebar-header"><i class="ti ti-folders" aria-hidden="true"></i> Saved</div>
     <div id="diagram-list">
       <div class="no-diagrams">No saved diagrams yet.<br>Type a mindmap and click Save.</div>
+    </div>
+    <div id="sidebar-footer">
+      <button id="export-btn" title="Export all diagrams as JSON"><i class="ti ti-download" aria-hidden="true"></i> Export</button>
+      <button id="import-btn" title="Import diagrams from JSON"><i class="ti ti-upload" aria-hidden="true"></i> Import</button>
     </div>
   </div>
 
@@ -106,6 +120,9 @@
     </div>
   </div>
 </div>
+
+<div id="toast"></div>
+<input type="file" id="import-input" accept=".json" />
 
 <script>
 const BRANCH_COLORS = [
@@ -185,7 +202,7 @@ function renderMindmap(root) {
   const rightChildren = children.slice(0, half);
   const leftChildren = children.slice(half);
 
-  function findRootChild(node, topNodes) {
+  function findRootChild(node) {
     let n = node;
     while (n.parent && n.parent.depth > 0) n = n.parent;
     return n;
@@ -283,6 +300,13 @@ function showError(msg) {
   e.textContent = 'Parse error: ' + msg;
 }
 
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2500);
+}
+
 let debounceTimer;
 const codeInput = document.getElementById('code-input');
 const diagramTitle = document.getElementById('diagram-title');
@@ -376,6 +400,7 @@ document.getElementById('save-btn').addEventListener('click', () => {
   }
   persistSaved();
   renderSidebar();
+  showToast('Saved: ' + name);
 });
 
 document.getElementById('new-btn').addEventListener('click', () => {
@@ -388,6 +413,49 @@ document.getElementById('new-btn').addEventListener('click', () => {
   document.getElementById('error-msg').style.display = 'none';
   renderSidebar();
   codeInput.focus();
+});
+
+// Export
+document.getElementById('export-btn').addEventListener('click', () => {
+  if (!savedDiagrams.length) { showToast('Nothing to export yet.'); return; }
+  const blob = new Blob([JSON.stringify(savedDiagrams, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'mindmap-diagrams.json';
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast('Exported ' + savedDiagrams.length + ' diagram(s).');
+});
+
+// Import
+document.getElementById('import-btn').addEventListener('click', () => {
+  document.getElementById('import-input').click();
+});
+
+document.getElementById('import-input').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    try {
+      const imported = JSON.parse(ev.target.result);
+      if (!Array.isArray(imported)) throw new Error('Invalid format');
+      let added = 0;
+      imported.forEach(d => {
+        if (!d.id || !d.name || !d.code) return;
+        const exists = savedDiagrams.find(x => x.id === d.id);
+        if (!exists) { savedDiagrams.unshift(d); added++; }
+      });
+      persistSaved();
+      renderSidebar();
+      showToast('Imported ' + added + ' new diagram(s).');
+    } catch(err) {
+      showToast('Import failed: invalid file.');
+    }
+    e.target.value = '';
+  };
+  reader.readAsText(file);
 });
 
 window.addEventListener('resize', () => {
