@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mindmap Visualizer</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg-primary: #ffffff;
+      --bg-secondary: #f6f6f4;
+      --bg-hover: #efefec;
+      --text-primary: #1a1a18;
+      --text-secondary: #6b6b66;
+      --border: rgba(0,0,0,0.12);
+      --border-md: rgba(0,0,0,0.22);
+      --radius-md: 8px;
+      --radius-lg: 12px;
+      --font-sans: system-ui, -apple-system, sans-serif;
+      --font-mono: 'Cascadia Code', 'Fira Mono', 'Consolas', monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg-primary: #1e1e1c;
+        --bg-secondary: #2a2a27;
+        --bg-hover: #333330;
+        --text-primary: #e8e8e2;
+        --text-secondary: #9a9a94;
+        --border: rgba(255,255,255,0.10);
+        --border-md: rgba(255,255,255,0.20);
+      }
+    }
+    html, body { height: 100%; font-family: var(--font-sans); background: var(--bg-secondary); color: var(--text-primary); }
+    #app { display: flex; height: 100vh; gap: 0; }
+
+    /* Sidebar */
+    #sidebar { width: 200px; min-width: 200px; border-right: 0.5px solid var(--border); display: flex; flex-direction: column; background: var(--bg-secondary); }
+    #sidebar-header { padding: 14px 14px 10px; font-size: 11px; font-weight: 500; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.06em; display: flex; align-items: center; gap: 6px; border-bottom: 0.5px solid var(--border); }
+    #diagram-list { flex: 1; overflow-y: auto; padding: 6px; }
+    .diagram-item { padding: 8px 10px; border-radius: var(--radius-md); font-size: 13px; color: var(--text-primary); cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 2px; border: 0.5px solid transparent; }
+    .diagram-item:hover { background: var(--bg-hover); }
+    .diagram-item.active { background: var(--bg-primary); border-color: var(--border-md); }
+    .diagram-item-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .del-btn { opacity: 0; font-size: 15px; color: var(--text-secondary); background: none; border: none; cursor: pointer; padding: 2px 4px; line-height: 1; border-radius: 4px; }
+    .diagram-item:hover .del-btn { opacity: 1; }
+    .del-btn:hover { color: #E24B4A; background: rgba(226,75,74,0.08); }
+    .no-diagrams { padding: 14px 10px; font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
+
+    /* Editor */
+    #editor-panel { width: 260px; min-width: 260px; display: flex; flex-direction: column; border-right: 0.5px solid var(--border); background: var(--bg-primary); }
+    #editor-header { padding: 14px 14px 10px; font-size: 11px; font-weight: 500; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.06em; display: flex; align-items: center; gap: 6px; border-bottom: 0.5px solid var(--border); }
+    #code-input { flex: 1; resize: none; border: none; outline: none; font-family: var(--font-mono); font-size: 12.5px; padding: 12px 14px; background: var(--bg-primary); color: var(--text-primary); line-height: 1.7; }
+    #editor-footer { padding: 10px 12px; border-top: 0.5px solid var(--border); display: flex; gap: 8px; }
+    #editor-footer button { flex: 1; font-size: 12px; padding: 7px 0; border-radius: var(--radius-md); border: 0.5px solid var(--border-md); background: var(--bg-secondary); color: var(--text-primary); cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 5px; font-family: var(--font-sans); }
+    #editor-footer button:hover { background: var(--bg-hover); }
+    #editor-footer button:active { transform: scale(0.97); }
+
+    /* Render panel */
+    #render-panel { flex: 1; display: flex; flex-direction: column; background: var(--bg-primary); }
+    #render-header { padding: 14px 16px 10px; font-size: 11px; font-weight: 500; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.06em; border-bottom: 0.5px solid var(--border); display: flex; align-items: center; gap: 8px; }
+    #diagram-title { font-size: 14px; font-weight: 500; color: var(--text-primary); text-transform: none; letter-spacing: 0; }
+    #render-area { flex: 1; overflow: hidden; position: relative; }
+    #render-area svg { width: 100%; height: 100%; display: block; }
+    #empty-state { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 10px; color: var(--text-secondary); font-size: 13px; }
+    #empty-state i { font-size: 36px; opacity: 0.25; }
+    #error-msg { display: none; padding: 16px; color: #E24B4A; font-size: 12px; font-family: var(--font-mono); white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+<div id="app">
+  <div id="sidebar">
+    <div id="sidebar-header"><i class="ti ti-folders" aria-hidden="true"></i> Saved</div>
+    <div id="diagram-list">
+      <div class="no-diagrams">No saved diagrams yet.<br>Type a mindmap and click Save.</div>
+    </div>
+  </div>
+
+  <div id="editor-panel">
+    <div id="editor-header"><i class="ti ti-code" aria-hidden="true"></i> Mermaid syntax</div>
+    <textarea id="code-input" spellcheck="false" placeholder="mindmap
+  root((My Topic))
+    Branch A
+      Leaf 1
+      Leaf 2
+    Branch B
+      Leaf 3"></textarea>
+    <div id="editor-footer">
+      <button id="save-btn"><i class="ti ti-device-floppy" aria-hidden="true"></i> Save</button>
+      <button id="new-btn"><i class="ti ti-plus" aria-hidden="true"></i> New</button>
+    </div>
+  </div>
+
+  <div id="render-panel">
+    <div id="render-header">
+      <i class="ti ti-hierarchy" aria-hidden="true"></i>
+      <span id="diagram-title">Untitled</span>
+    </div>
+    <div id="render-area">
+      <div id="empty-state">
+        <i class="ti ti-topology-star-3" aria-hidden="true"></i>
+        <span>Start typing to render your mindmap</span>
+      </div>
+      <div id="error-msg"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const BRANCH_COLORS = [
+  '#E24B4A','#1D9E75','#378ADD','#BA7517',
+  '#D4537E','#534AB7','#3B6D11','#D85A30',
+  '#185FA5','#0F6E56'
+];
+
+function parseMindmap(text) {
+  const lines = text.split('\n');
+  let inMindmap = false;
+  let nodes = [];
+  for (let line of lines) {
+    if (line.trim().toLowerCase() === 'mindmap') { inMindmap = true; continue; }
+    if (!inMindmap || !line.trim()) continue;
+    const indent = line.match(/^(\s*)/)[1].length;
+    let label = line.trim()
+      .replace(/^root\(\((.+)\)\)$/, '$1')
+      .replace(/^\(\((.+)\)\)$/, '$1')
+      .replace(/^\[(.+)\]$/, '$1')
+      .replace(/^\((.+)\)$/, '$1')
+      .replace(/^>(.+)<$/, '$1');
+    nodes.push({ indent, label });
+  }
+  if (!nodes.length) return null;
+
+  function buildTree(arr, parentIndent, index) {
+    let result = [];
+    while (index < arr.length) {
+      let node = arr[index];
+      if (node.indent <= parentIndent) break;
+      let child = { name: node.label, children: [] };
+      index++;
+      if (index < arr.length && arr[index] && arr[index].indent > node.indent) {
+        let sub = buildTree(arr, node.indent, index);
+        child.children = sub.children;
+        index = sub.index;
+      }
+      result.push(child);
+    }
+    return { children: result, index };
+  }
+
+  let root = { name: nodes[0].label, children: [] };
+  if (nodes.length > 1) {
+    const sub = buildTree(nodes.slice(1), nodes[0].indent, 0);
+    root.children = sub.children;
+  }
+  return root;
+}
+
+function extractName(text) {
+  const m = text.match(/root\(\(([^)]+)\)\)/);
+  if (m) return m[1];
+  const lines = text.split('\n').filter(l => l.trim() && l.trim().toLowerCase() !== 'mindmap');
+  if (lines.length) return lines[0].trim().replace(/^[({[]+|[)}\]]+$/g, '');
+  return 'Untitled';
+}
+
+function renderMindmap(root) {
+  const container = document.getElementById('render-area');
+  document.getElementById('empty-state').style.display = 'none';
+  document.getElementById('error-msg').style.display = 'none';
+  const old = container.querySelector('svg');
+  if (old) old.remove();
+
+  const W = container.clientWidth || 800;
+  const H = container.clientHeight || 600;
+  const cx = W / 2, cy = H / 2;
+
+  const svg = d3.select(container).append('svg')
+    .attr('viewBox', `0 0 ${W} ${H}`)
+    .attr('width', W).attr('height', H);
+
+  const children = root.children || [];
+  const half = Math.ceil(children.length / 2);
+  const rightChildren = children.slice(0, half);
+  const leftChildren = children.slice(half);
+
+  function findRootChild(node, topNodes) {
+    let n = node;
+    while (n.parent && n.parent.depth > 0) n = n.parent;
+    return n;
+  }
+
+  function makeTree(nodes, side) {
+    if (!nodes.length) return;
+    const fakeRoot = { name: root.name, children: nodes };
+    const treeData = d3.hierarchy(fakeRoot);
+    const nodeSpacing = Math.max(26, Math.min(44, (H - 80) / Math.max(nodes.length, 1)));
+    const treeH = nodeSpacing * nodes.length * 1.5;
+    const treeW = (W / 2) - 90;
+    const treeLayout = d3.tree().size([Math.min(treeH, H - 80), treeW]);
+    treeLayout(treeData);
+
+    const g = svg.append('g');
+
+    treeData.links().forEach(link => {
+      if (link.source.depth === 0) return;
+      const sx = side === 'right' ? cx + link.source.y : cx - link.source.y;
+      const sy = cy - treeH / 2 + link.source.x;
+      const tx = side === 'right' ? cx + link.target.y : cx - link.target.y;
+      const ty = cy - treeH / 2 + link.target.x;
+      const rc = findRootChild(link.source);
+      const colorIdx = nodes.indexOf(rc.data);
+      const color = BRANCH_COLORS[(colorIdx >= 0 ? colorIdx : 0) % BRANCH_COLORS.length];
+      const midX = (sx + tx) / 2;
+      g.append('path')
+        .attr('d', `M${sx},${sy} C${midX},${sy} ${midX},${ty} ${tx},${ty}`)
+        .attr('fill', 'none').attr('stroke', color)
+        .attr('stroke-width', 1.8).attr('opacity', 0.8);
+    });
+
+    treeData.descendants().slice(1).forEach(node => {
+      const x = side === 'right' ? cx + node.y : cx - node.y;
+      const y = cy - treeH / 2 + node.x;
+      const rc = findRootChild(node);
+      const colorIdx = nodes.indexOf(rc.data);
+      const color = BRANCH_COLORS[(colorIdx >= 0 ? colorIdx : 0) % BRANCH_COLORS.length];
+
+      if (node.children && node.children.length) {
+        g.append('circle').attr('cx', x).attr('cy', y).attr('r', 5)
+          .attr('fill', 'var(--bg-primary)').attr('stroke', color).attr('stroke-width', 2);
+      }
+
+      const label = node.data.name;
+      const anchor = side === 'right' ? 'start' : 'end';
+      const dx = side === 'right' ? 10 : -10;
+      g.append('text')
+        .attr('x', x + dx).attr('y', y).attr('dy', '0.35em')
+        .attr('text-anchor', anchor)
+        .attr('font-size', 13).attr('fill', color)
+        .attr('font-family', 'system-ui, sans-serif')
+        .text(label);
+      const tw = label.length * 7.2;
+      const lx = side === 'right' ? x + dx : x + dx - tw;
+      g.append('line')
+        .attr('x1', lx).attr('y1', y + 10)
+        .attr('x2', lx + tw).attr('y2', y + 10)
+        .attr('stroke', color).attr('stroke-width', 1).attr('opacity', 0.4);
+    });
+
+    nodes.forEach((child, i) => {
+      const node = treeData.descendants().find(d => d.data === child);
+      if (!node) return;
+      const tx = side === 'right' ? cx + node.y : cx - node.y;
+      const ty = cy - treeH / 2 + node.x;
+      const color = BRANCH_COLORS[i % BRANCH_COLORS.length];
+      const midX = side === 'right' ? cx + (tx - cx) * 0.5 : cx - (cx - tx) * 0.5;
+      g.append('path')
+        .attr('d', `M${cx},${cy} C${midX},${cy} ${midX},${ty} ${tx},${ty}`)
+        .attr('fill', 'none').attr('stroke', color)
+        .attr('stroke-width', 2.2).attr('opacity', 0.85);
+    });
+  }
+
+  makeTree(rightChildren, 'right');
+  makeTree(leftChildren, 'left');
+
+  svg.append('circle').attr('cx', cx).attr('cy', cy).attr('r', 9)
+    .attr('fill', 'var(--bg-primary)').attr('stroke', '#378ADD').attr('stroke-width', 2.5);
+  svg.append('text')
+    .attr('x', cx).attr('y', cy - 20)
+    .attr('text-anchor', 'middle').attr('font-size', 15).attr('font-weight', 500)
+    .attr('fill', 'var(--text-primary)').attr('font-family', 'system-ui, sans-serif')
+    .text(root.name);
+}
+
+function showError(msg) {
+  document.getElementById('empty-state').style.display = 'none';
+  const s = document.getElementById('render-area').querySelector('svg');
+  if (s) s.remove();
+  const e = document.getElementById('error-msg');
+  e.style.display = 'block';
+  e.textContent = 'Parse error: ' + msg;
+}
+
+let debounceTimer;
+const codeInput = document.getElementById('code-input');
+const diagramTitle = document.getElementById('diagram-title');
+
+codeInput.addEventListener('input', () => {
+  clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(autoRender, 500);
+});
+
+function autoRender() {
+  const code = codeInput.value.trim();
+  if (!code) {
+    const s = document.getElementById('render-area').querySelector('svg');
+    if (s) s.remove();
+    document.getElementById('empty-state').style.display = 'flex';
+    document.getElementById('error-msg').style.display = 'none';
+    diagramTitle.textContent = 'Untitled';
+    return;
+  }
+  try {
+    const root = parseMindmap(code);
+    if (!root) { showError('Could not parse mindmap. Make sure it starts with "mindmap".'); return; }
+    diagramTitle.textContent = root.name;
+    renderMindmap(root);
+  } catch(e) { showError(e.message); }
+}
+
+let savedDiagrams = [];
+let activeId = null;
+
+function loadSaved() {
+  try {
+    const raw = localStorage.getItem('mindmap-diagrams');
+    if (raw) savedDiagrams = JSON.parse(raw);
+  } catch(e) { savedDiagrams = []; }
+  renderSidebar();
+}
+
+function persistSaved() {
+  localStorage.setItem('mindmap-diagrams', JSON.stringify(savedDiagrams));
+}
+
+function renderSidebar() {
+  const list = document.getElementById('diagram-list');
+  if (!savedDiagrams.length) {
+    list.innerHTML = '<div class="no-diagrams">No saved diagrams yet.<br>Type a mindmap and click Save.</div>';
+    return;
+  }
+  list.innerHTML = savedDiagrams.map(d => `
+    <div class="diagram-item ${d.id === activeId ? 'active' : ''}" data-id="${d.id}">
+      <span class="diagram-item-name">${d.name}</span>
+      <button class="del-btn" data-id="${d.id}" title="Delete"><i class="ti ti-x"></i></button>
+    </div>
+  `).join('');
+  list.querySelectorAll('.diagram-item').forEach(el => {
+    el.addEventListener('click', e => { if (e.target.closest('.del-btn')) return; loadDiagram(el.dataset.id); });
+  });
+  list.querySelectorAll('.del-btn').forEach(btn => {
+    btn.addEventListener('click', e => { e.stopPropagation(); deleteDiagram(btn.dataset.id); });
+  });
+}
+
+function loadDiagram(id) {
+  const d = savedDiagrams.find(x => x.id === id);
+  if (!d) return;
+  activeId = id;
+  codeInput.value = d.code;
+  autoRender();
+  renderSidebar();
+}
+
+function deleteDiagram(id) {
+  savedDiagrams = savedDiagrams.filter(x => x.id !== id);
+  if (activeId === id) activeId = null;
+  persistSaved();
+  renderSidebar();
+}
+
+document.getElementById('save-btn').addEventListener('click', () => {
+  const code = codeInput.value.trim();
+  if (!code) return;
+  const name = extractName(code);
+  const existing = savedDiagrams.find(d => d.name === name);
+  if (existing) {
+    existing.code = code;
+    activeId = existing.id;
+  } else {
+    const id = 'diag-' + Date.now();
+    savedDiagrams.unshift({ id, name, code });
+    activeId = id;
+  }
+  persistSaved();
+  renderSidebar();
+});
+
+document.getElementById('new-btn').addEventListener('click', () => {
+  codeInput.value = '';
+  activeId = null;
+  diagramTitle.textContent = 'Untitled';
+  const s = document.getElementById('render-area').querySelector('svg');
+  if (s) s.remove();
+  document.getElementById('empty-state').style.display = 'flex';
+  document.getElementById('error-msg').style.display = 'none';
+  renderSidebar();
+  codeInput.focus();
+});
+
+window.addEventListener('resize', () => {
+  if (codeInput.value.trim()) autoRender();
+});
+
+loadSaved();
+</script>
+</body>
+</html>
